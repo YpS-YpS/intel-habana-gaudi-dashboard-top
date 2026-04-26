@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# gaudi-dash — fancy multi-pane dashboard for any Habana / Intel Gaudi box.
+#
+# Layout:
+#   ┌─────────────────────────────────────────────┐
+#   │           hl-top  (per-AIP monitor)         │
+#   ├──────────────────────┬──────────────────────┤
+#   │        btop          │        htop          │
+#   └──────────────────────┴──────────────────────┘
+#
+# Usage:
+#   gaudi-dash         create or attach to the dashboard
+#   gaudi-dash kill    tear it down
+#
+# tmux keys:
+#   Ctrl-b d        detach (session keeps running)
+#   Ctrl-b o        cycle panes
+#   Ctrl-b z        zoom current pane (toggle)
+#   Ctrl-b [        scroll mode (q to exit)
+#
+# Author: Satyajit Bhuyan <satyajit.bhuyan@intel.com>
+# Project: https://github.com/YpS-YpS/intel-habana-gaudi-dashboard-top
+# License: MIT
+
+set -eu
+SESSION=gaudi-dash
+
+# Locate hl-top: prefer a sibling next to this script, then PATH.
+HERE="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && pwd)"
+if [[ -x "$HERE/hl-top" ]]; then
+  HL_TOP="$HERE/hl-top"
+elif command -v hl-top >/dev/null 2>&1; then
+  HL_TOP="$(command -v hl-top)"
+else
+  echo "gaudi-dash: hl-top not found (looked next to script and on PATH)" >&2
+  exit 1
+fi
+
+case "${1:-}" in
+  -h|--help|help)
+    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+    exit 0
+    ;;
+  kill|stop|down)
+    tmux kill-session -t "$SESSION" 2>/dev/null && echo "stopped $SESSION" || echo "no session"
+    exit 0
+    ;;
+esac
+
+for tool in tmux btop htop; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "gaudi-dash: missing dependency: $tool" >&2
+    echo "  re-run install.sh, or install manually (apt/dnf/zypper install $tool)" >&2
+    exit 1
+  fi
+done
+
+if tmux has-session -t "$SESSION" 2>/dev/null; then
+  exec tmux attach -t "$SESSION"
+fi
+
+# Pane 0 (top, full width): hl-top — the fancy AIP monitor.
+tmux new-session -d -s "$SESSION" -x 220 -y 60 "$HL_TOP"
+# Pane 1 (bottom-left): btop. Split off the bottom 45% of pane 0.
+tmux split-window -v -l 45% -t "$SESSION:0.0" 'btop'
+# Pane 2 (bottom-right): htop. Split the bottom pane horizontally.
+tmux split-window -h -l 50% -t "$SESSION:0.1" 'htop'
+
+# Subtle styling for the tmux status bar. Global options take no -t target;
+# any failures (older tmux) are non-fatal.
+tmux set -g status-style "bg=#1a1d24,fg=#8a93a6" 2>/dev/null || true
+tmux set -g status-left  " #[fg=#a8d0ff,bold]gaudi-dash#[default] #[fg=#5a637a]│#[default] " 2>/dev/null || true
+tmux set -g status-right "#[fg=#5a637a]│ #[fg=#8a93a6]%H:%M:%S " 2>/dev/null || true
+tmux set -g status-left-length 40 2>/dev/null || true
+tmux set -g pane-border-style "fg=#3a4150" 2>/dev/null || true
+tmux set -g pane-active-border-style "fg=#5a8ec9" 2>/dev/null || true
+
+tmux select-pane -t "$SESSION:0.0"
+exec tmux attach -t "$SESSION"
